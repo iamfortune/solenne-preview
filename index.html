@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solenne preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #f7f1e6; color: #2b2622; font: 16px/1.6 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 48px 32px; }
+
+  /* The one serif heading font, for Latin scripts only.
+     Japanese and Korean fall back to the system fonts for their lang. */
+  h1, h2, .cta { font-family: system-ui, sans-serif; font-weight: 500; }
+  :is(h1, h2, .cta):is(:lang(en), :lang(fr), :lang(de)) {
+    font-family: "Cormorant Garamond", Georgia, serif;
+  }
+
+  form { display: flex; gap: 8px; margin-bottom: 40px; }
+  input { flex: 1; padding: 8px 10px; border: 1px solid #d8cdbb; background: transparent; font: inherit; }
+  button { padding: 8px 16px; border: 1px solid #2b2622; background: transparent; font: inherit; cursor: pointer; }
+
+  /* Cells are added row by row, so each field lines up across the columns. */
+  #grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); column-gap: 48px; }
+  #grid > div { padding: 10px 0; }
+  .label { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #8a7d6b; border-bottom: 1px solid #d8cdbb; }
+  .name { font-size: 13px; color: #8a7d6b; }
+  h1 { font-size: 40px; line-height: 1.15; margin: 0; }
+  h2 { font-size: 22px; margin: 0; }
+  .claim { border-top: 1px solid #e6dccb; }
+  .note { font-size: 13px; color: #8a7d6b; }
+  .cta { font-size: 20px; text-decoration: underline; text-underline-offset: 6px; }
+  .error { color: #9b3b2b; }
+  mark { background: #eadfc6; color: inherit; padding: 0 2px; }
+</style>
+</head>
+<body>
+<main>
+  <form id="auth">
+    <input id="token" type="password" placeholder="Paste the Storyblok preview token (leave empty for the saved snapshot)" autocomplete="off">
+    <button>Load</button>
+  </form>
+  <p id="status" class="note"></p>
+  <div id="grid"></div>
+</main>
+
+<script src="snapshot.js"></script>
+<script>
+  // The token lives only in this variable: never stored in the file, storage or URL.
+  const SLUG = "launch/eclat/eclat-renewal-serum";
+  const NAMES = { en: "English", fr: "Français", de: "Deutsch", ja: "日本語", ko: "한국어" };
+
+  // Strict terms from solenne-termbase.csv, highlighted so exact claims are visible.
+  const STRICT = {
+    en: ["Éclat Renewal Serum", "Dermatologically tested", "Suitable for sensitive skin", "niacinamide"],
+    fr: ["Sérum Éclat Renouveau", "Testé sous contrôle dermatologique", "Convient aux peaux sensibles", "niacinamide"],
+    de: ["Éclat Renewal Serum", "Dermatologisch getestet", "Für empfindliche Haut geeignet", "Niacinamid"],
+    ja: ["Éclat Renewal Serum", "皮膚科医監修のもとテスト済み", "敏感肌の方にもお使いいただけます", "ナイアシンアミド"],
+    ko: ["Éclat Renewal Serum", "피부과 테스트 완료", "민감성 피부에도 적합", "나이아신아마이드"],
+  };
+
+  // ?lang=en,ja (default) or ?lang=ja for one column.
+  const langs = (new URLSearchParams(location.search).get("lang") || "en,ja").split(",").map((l) => l.trim());
+
+  // Live from Storyblok when a token is given; otherwise, or if the request
+  // fails (no internet, bad token), use the snapshot saved by scripts/snapshot.ts.
+  let usedSnapshot = false;
+  async function load(token, lang) {
+    try {
+      if (!token) throw new Error("no token");
+      return await loadLive(token, lang);
+    } catch (e) {
+      const saved = window.SNAPSHOT && window.SNAPSHOT.content[lang];
+      if (!saved) throw e;
+      usedSnapshot = true;
+      return saved;
+    }
+  }
+
+  async function loadLive(token, lang) {
+    const params = new URLSearchParams({ token, version: "published", language: lang, cv: Date.now() });
+    const res = await fetch(`https://api.storyblok.com/v2/cdn/stories/${SLUG}?${params}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()).story.content;
+  }
+
+  // Text with strict terms wrapped in <mark>. Built from DOM nodes, never innerHTML.
+  function highlighted(text, lang) {
+    const terms = STRICT[lang] || [];
+    const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const fragment = document.createDocumentFragment();
+    const parts = escaped.length ? text.split(new RegExp(`(${escaped.join("|")})`, "i")) : [text];
+    parts.forEach((part, i) => {
+      if (!part) return;
+      if (i % 2) { const m = document.createElement("mark"); m.textContent = part; fragment.append(m); }
+      else fragment.append(part);
+    });
+    return fragment;
+  }
+
+  function cell(lang, tag, className, text) {
+    const el = document.createElement(tag);
+    el.lang = lang;
+    if (className) el.className = className;
+    if (text) el.append(highlighted(text, lang));
+    return el;
+  }
+
+  async function render(token) {
+    const grid = document.getElementById("grid");
+    grid.style.setProperty("--cols", langs.length);
+    grid.replaceChildren();
+    usedSnapshot = false;
+
+    const results = await Promise.all(langs.map((l) => load(token, l).catch((e) => ({ error: e.message }))));
+    document.getElementById("status").textContent = usedSnapshot
+      ? `Showing the saved snapshot from ${new Date(window.SNAPSHOT.savedAt).toLocaleString()}.`
+      : "Live from Storyblok.";
+    const lines = (c) => (c.claims || "").split("\n").filter(Boolean);
+    const claimRows = Math.max(...results.map((c) => (c.error ? 0 : lines(c).length)));
+
+    // One row at a time, one cell per language.
+    const row = (make) => langs.forEach((lang, i) => grid.append(make(lang, results[i])));
+
+    row((lang) => cell(lang, "div", "label", NAMES[lang] || lang));
+    row((lang, c) => c.error ? cell(lang, "div", "error", `Could not load: ${c.error}`) : cell(lang, "div", "name", c.product_name));
+    row((lang, c) => cell(lang, "h1", "", c.headline));
+    row((lang, c) => cell(lang, "div", "", c.subheadline));
+    row((lang, c) => cell(lang, "p", "", c.body));
+    for (let n = 0; n < claimRows; n++) row((lang, c) => cell(lang, "div", "claim", c.error ? "" : lines(c)[n]));
+    row((lang, c) => cell(lang, "div", "note", c.claims_footnote));
+    row((lang, c) => cell(lang, "p", "", c.how_to_use));
+    row((lang, c) => cell(lang, "div", "cta", c.cta));
+  }
+
+  // With a saved snapshot, show it straight away so the page works offline.
+  if (window.SNAPSHOT) render("");
+
+  document.getElementById("auth").addEventListener("submit", (e) => {
+    e.preventDefault();
+    render(document.getElementById("token").value.trim());
+  });
+</script>
+</body>
+</html>
