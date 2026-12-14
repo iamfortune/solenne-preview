@@ -51,7 +51,6 @@
 <script>
   // The token lives only in this variable: never stored in the file, storage or URL.
   const SLUG = "launch/eclat/eclat-renewal-serum";
-  const NAMES = { en: "English", fr: "Français", de: "Deutsch", ja: "日本語", ko: "한국어" };
 
   // Strict terms from solenne-termbase.csv, highlighted so exact claims are visible.
   const STRICT = {
@@ -64,12 +63,12 @@
 
   // ?lang=en,ja (default) or ?lang=ja for one column.
   // Inside the Storyblok Visual Editor, follow the editor's language picker instead:
-  // English next to the language being edited (or English alone for the default).
+  // show only the language being edited (English for the default).
   const query = new URLSearchParams(location.search);
   const inEditor = query.has("_storyblok");
   const editorLang = query.get("_storyblok_lang");
   const langs = inEditor
-    ? (editorLang && editorLang !== "default" ? ["en", editorLang] : ["en"])
+    ? [editorLang && editorLang !== "default" ? editorLang : "en"]
     : (query.get("lang") || "en,ja").split(",").map((l) => l.trim());
 
   // Live from Storyblok when a token is given; otherwise, or if the request
@@ -147,8 +146,8 @@
       ? langs.map((l) => forLang(draft, l))
       : await Promise.all(langs.map((l) => load(token, l).catch((e) => ({ error: e.message }))));
     markEditable(grid, draft);
-    document.getElementById("status").textContent = draft
-      ? "Live draft from the Storyblok Visual Editor (not saved yet)."
+    document.getElementById("status").textContent = inEditor
+      ? ""
       : usedSnapshot
         ? `Showing the saved snapshot from ${new Date(window.SNAPSHOT.savedAt).toLocaleString()}.`
         : "Live from Storyblok.";
@@ -158,7 +157,6 @@
     // One row at a time, one cell per language.
     const row = (make) => langs.forEach((lang, i) => grid.append(make(lang, results[i])));
 
-    row((lang) => cell(lang, "div", "label", NAMES[lang] || lang));
     row((lang, c) => c.error ? cell(lang, "div", "error", `Could not load: ${c.error}`) : cell(lang, "div", "name", c.product_name));
     row((lang, c) => cell(lang, "h1", "", c.headline));
     row((lang, c) => cell(lang, "div", "", c.subheadline));
