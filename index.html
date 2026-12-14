@@ -62,7 +62,14 @@
   };
 
   // ?lang=en,ja (default) or ?lang=ja for one column.
-  const langs = (new URLSearchParams(location.search).get("lang") || "en,ja").split(",").map((l) => l.trim());
+  // Inside the Storyblok Visual Editor, follow the editor's language picker instead:
+  // English next to the language being edited (or English alone for the default).
+  const query = new URLSearchParams(location.search);
+  const inEditor = query.has("_storyblok");
+  const editorLang = query.get("_storyblok_lang");
+  const langs = inEditor
+    ? (editorLang && editorLang !== "default" ? ["en", editorLang] : ["en"])
+    : (query.get("lang") || "en,ja").split(",").map((l) => l.trim());
 
   // Live from Storyblok when a token is given; otherwise, or if the request
   // fails (no internet, bad token), use the snapshot saved by scripts/snapshot.ts.
@@ -108,16 +115,42 @@
     return el;
   }
 
-  async function render(token) {
+  // Draft content sent by the Visual Editor holds every language in one object
+  // (headline, headline__i18n__ja, ...). Pick out one language, falling back to English.
+  function forLang(raw, lang) {
+    const out = {};
+    for (const key of Object.keys(raw)) {
+      if (key.includes("__i18n__")) continue;
+      out[key] = lang === "en" ? raw[key] : (raw[`${key}__i18n__${lang}`] || raw[key]);
+    }
+    return out;
+  }
+
+  // Lets a click on the page open the product_page fields in the editor.
+  function markEditable(grid, raw) {
+    const m = raw && raw._editable && raw._editable.match(/<!--#storyblok#(.*)-->/);
+    if (!m) return;
+    const options = JSON.parse(m[1]);
+    grid.setAttribute("data-blok-c", JSON.stringify(options));
+    grid.setAttribute("data-blok-uid", `${options.id}-${options.uid}`);
+    grid.classList.add("storyblok__outline");
+  }
+
+  async function render(token, draft) {
     const grid = document.getElementById("grid");
     grid.style.setProperty("--cols", langs.length);
     grid.replaceChildren();
     usedSnapshot = false;
 
-    const results = await Promise.all(langs.map((l) => load(token, l).catch((e) => ({ error: e.message }))));
-    document.getElementById("status").textContent = usedSnapshot
-      ? `Showing the saved snapshot from ${new Date(window.SNAPSHOT.savedAt).toLocaleString()}.`
-      : "Live from Storyblok.";
+    const results = draft
+      ? langs.map((l) => forLang(draft, l))
+      : await Promise.all(langs.map((l) => load(token, l).catch((e) => ({ error: e.message }))));
+    markEditable(grid, draft);
+    document.getElementById("status").textContent = draft
+      ? "Live draft from the Storyblok Visual Editor (not saved yet)."
+      : usedSnapshot
+        ? `Showing the saved snapshot from ${new Date(window.SNAPSHOT.savedAt).toLocaleString()}.`
+        : "Live from Storyblok.";
     const lines = (c) => (c.claims || "").split("\n").filter(Boolean);
     const claimRows = Math.max(...results.map((c) => (c.error ? 0 : lines(c).length)));
 
@@ -137,6 +170,21 @@
 
   // With a saved snapshot, show it straight away so the page works offline.
   if (window.SNAPSHOT) render("");
+
+  // In the Visual Editor: load Storyblok's bridge, and redraw as the editor types.
+  // The bridge needs no token, so none is stored here.
+  if (inEditor) {
+    document.getElementById("auth").hidden = true;
+    const bridge = document.createElement("script");
+    bridge.src = "https://app.storyblok.com/f/storyblok-v2-latest.js";
+    bridge.onload = () => {
+      const sb = new window.StoryblokBridge();
+      sb.on("input", (event) => {
+        if (event.story && event.story.content.component === "product_page") render("", event.story.content);
+      });
+    };
+    document.head.append(bridge);
+  }
 
   document.getElementById("auth").addEventListener("submit", (e) => {
     e.preventDefault();
